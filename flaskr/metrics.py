@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 import numpy as np
 from flaskr.utils import convert_dn
-from flaskr.geometry import get_waterbody_fids, get_waterbody_by_fids
+from flaskr.geometry import get_waterbody_fids, get_waterbody_by_fids, get_waterbody_area
 from flaskr.db import get_waterbody_data
 import time
 
@@ -212,15 +212,13 @@ def calculate_magnitude(data: pd.DataFrame, detect_columns: list, all_columns: l
     for k, v in magnitude_wb.items():
         wb_magnitude_update[int(k)] = round(v, 2)
 
-    waterbody_fids = get_waterbody_fids(return_dict=True)
-
     # Area-normalized magnitude = bloom magnitude / lake surface area (km2)
     area_normalized_magnitude = {}
     objectids = [int(oid) for oid in list(data.OBJECTID.unique())]
 
     for comid in objectids:
-        wb_data = get_waterbody_by_fids(waterbody_fids[comid])
-        wb_area = wb_data[0][0]['properties']['AREASQKM']
+        # from the cached attribute index (this used to read the whole shapefile per request)
+        wb_area = get_waterbody_area(comid)
         pixel_area = 0.009            # 300sqmeters -> 0.3sqkm
         area_normalized_magnitude[int(comid)] = round((pixel_area/wb_area) * magnitude_wb[str(comid)], 2)
 

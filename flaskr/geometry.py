@@ -4,6 +4,7 @@ warnings.simplefilter(action='ignore', category=FutureWarning)
 
 import fiona
 import os
+import threading
 import geopandas as gpd
 import random
 import requests
@@ -20,18 +21,66 @@ STATE_DBF = os.path.join(os.getenv("STATE_DBF", "D:\\data\cyan_rare\\mounts\\geo
 TRIBE_DBF = os.path.join(os.getenv("TRIBE_DBF", "D:\\data\cyan_rare\\mounts\\geometry"), "cb_2020_us_aiannh_500k.dbf")
 
 
+# ---------------------------------------------------------------------------------------------
+# Waterbody attribute index
+# Looking up a waterbody's row (fid), area or name used to read the whole waterbody shapefile,
+# geometry included, on every request (~20 s per /waterbody/data/ and /waterbody/search/ call).
+# The index holds just the attributes those lookups need. It's built once per worker process,
+# on first use, reading attributes only, and is replaced when the worker is recycled
+# (uwsgi max-worker-lifetime), so a new shapefile is picked up within the hour.
+# ---------------------------------------------------------------------------------------------
+_INDEX_FIELDS = ["OBJECTID", "GNIS_NAME", "c_lat", "c_lng", "AREASQKM", "STATE_ABBR"]
+_index_lock = threading.Lock()
+_index = None
+
+
+def _summary(properties):
+    return {
+        "name": properties["GNIS_NAME"],
+        "objectid": int(properties["OBJECTID"]),
+        "centroid_lat": float(properties["c_lat"]),
+        "centroid_lng": float(properties["c_lng"]),
+        "areasqkm": float(properties["AREASQKM"]),
+        "state_abbr": properties["STATE_ABBR"]
+    }
+
+
+def _waterbody_index():
+    global _index
+    if _index is None:
+        with _index_lock:
+            if _index is None:
+                t0 = time.time()
+                rows = []  # (OBJECTID, fid, summary) in file order
+                with fiona.open(WATERBODY_DBF, ignore_geometry=True, include_fields=_INDEX_FIELDS) as waterbodies:
+                    for f in waterbodies:
+                        summary = _summary(f["properties"])
+                        rows.append((summary["objectid"], int(f["id"]), summary))
+                by_objectid = {}
+                for oid, fid, summary in rows:
+                    by_objectid.setdefault(oid, (fid, summary))  # first row wins, like the old scan
+                # published only once complete: other threads read _index without taking the lock
+                _index = {
+                    "rows": rows,
+                    "by_objectid": by_objectid,
+                    "names": [((summary["name"] or "").lower(), summary) for _, _, summary in rows],
+                }
+                print(f"Waterbody index built: {len(rows)} waterbodies in {round(time.time() - t0, 3)} sec")
+    return _index
+
+
+def get_waterbody_area(objectid: int):
+    """
+    Surface area (km^2) of a waterbody, from the attribute index. KeyError if it isn't in the shapefile.
+    """
+    return _waterbody_index()["by_objectid"][int(objectid)][1]["areasqkm"]
+
+
 def get_waterbody_fids(return_dict: bool = False):
+    rows = _waterbody_index()["rows"]
     if return_dict:
-        results = {}
-    else:
-        results = []
-    with fiona.open(WATERBODY_DBF) as waterbodies:
-        for f in waterbodies:
-            if return_dict:
-                results[int(f["properties"]["OBJECTID"])] = int(f["id"])
-            else:
-                results.append((int(f["properties"]["OBJECTID"]), int(f["id"])))
-    return results
+        return {oid: fid for oid, fid, _ in rows}
+    return [(oid, fid) for oid, fid, _ in rows]
 
 
 def get_waterbody_by_fids(fid: int = None, fids: list = None, tojson: bool = False, name_only: bool = False):
@@ -135,21 +184,11 @@ def get_waterbody(objectid: int = None, objectids: list = None, tojson: bool = F
 
 
 def get_waterbody_byname(gnis_name: str):
-    gnis_name = gnis_name.replace('\'', "").replace('\"', "")
-    waterbody = []
-    with fiona.open(WATERBODY_DBF) as waterbodies:
-        for f in waterbodies:
-            if gnis_name.lower() in f["properties"]["GNIS_NAME"].lower():
-                wb = {
-                    "name": f["properties"]["GNIS_NAME"],
-                    "objectid": int(f["properties"]["OBJECTID"]),
-                    "centroid_lat": float(f["properties"]["c_lat"]),
-                    "centroid_lng": float(f["properties"]["c_lng"]),
-                    "areasqkm": float(f["properties"]["AREASQKM"]),
-                    "state_abbr": f["properties"]["STATE_ABBR"]
-                }
-                waterbody.append(wb)
-    return waterbody
+    gnis_name = gnis_name.replace('\'', "").replace('\"', "").lower()
+    if not gnis_name.strip():
+        return []  # an empty name matched every waterbody in the country
+    # same matching and order as reading the shapefile, from the in-memory index
+    return [dict(summary) for name, summary in _waterbody_index()["names"] if gnis_name in name]
 
 
 def get_waterbody_byID(id: int, fid: int = None):
@@ -158,19 +197,9 @@ def get_waterbody_byID(id: int, fid: int = None):
     waterbody = []
     t0 = time.time()
     if not fid:
-        with fiona.open(WATERBODY_DBF) as waterbodies:
-            for f in waterbodies:
-                if id == int(f["properties"]["OBJECTID"]):
-                    wb = {
-                        "name": f["properties"]["GNIS_NAME"],
-                        "objectid": int(f["properties"]["OBJECTID"]),
-                        "centroid_lat": float(f["properties"]["c_lat"]),
-                        "centroid_lng": float(f["properties"]["c_lng"]),
-                        "areasqkm": float(f["properties"]["AREASQKM"]),
-                        "state_abbr": f["properties"]["STATE_ABBR"]
-                    }
-                    waterbody = [wb]
-                    break
+        found = _waterbody_index()["by_objectid"].get(int(id))
+        if found:
+            waterbody = [dict(found[1])]
     else:
         with fiona.open(WATERBODY_DBF) as waterbodies:
             f = waterbodies.get(fid)

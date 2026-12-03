@@ -20,6 +20,7 @@ import pandas as pd
 import datetime
 import threading
 import logging
+import os
 import json
 import uuid
 import time
@@ -32,7 +33,9 @@ from celery_tasks import CeleryHandler
 
 app = Flask(__name__)
 
-logging.basicConfig(level=logging.DEBUG)
+# INFO by default: DEBUG logs every library call (fiona, rasterio, requests) on every request.
+# Set LOG_LEVEL=DEBUG to turn it back on while troubleshooting.
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger("cyan-waterbody")
 logger.info("CyAN Waterbody Flask App")
 
