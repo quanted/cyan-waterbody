@@ -1,4 +1,4 @@
-version: '3.1'
+version: '3.7'
 
 services:
 
@@ -37,8 +37,11 @@ services:
       - ./.env
     # Serves user requests: full CPU priority. Memory ceiling so a runaway worker
     # can't take the whole host (uWSGI respawns a killed worker).
-    cpu_shares: 1024
-    mem_limit: 2500m
+    deploy:
+      resources:
+        limits:
+          cpu_shares: 1024
+          mem_limit: 2500m
 
   wb-celery:
     restart: unless-stopped
@@ -48,9 +51,12 @@ services:
     # Aggregation and report generation run here. On a 2-vCPU host they get a quarter of the
     # CPU priority of the user-facing containers and at most 1.5 CPUs, so requests keep
     # 0.5 CPU even while aggregation runs. Raise cpus to "3" on a 4-vCPU instance.
-    cpu_shares: 256
-    cpus: "1.5"
-    mem_limit: 2500m
+    deploy:
+      resources:
+        limits:
+          cpu_shares: 256
+          cpus: "1.5"
+          mem_limit: 2500m
     # if the host runs out of memory, the kernel stops this container before the databases
     oom_score_adj: 500
     depends_on:
@@ -89,16 +95,19 @@ services:
     image: ${WB_REDIS_IMAGE:-ghcr.io/quanted/wb-redis:gdit-dev}
     expose:
       - "6379"
-    mem_limit: 256m
+    deploy:
+      resources:
+        limits:
+          mem_limit: 256m
 
-  localstack:
-    # Local S3 stand-in for development. Off unless started with:
-    #   docker compose --profile local-s3 up -d
-    # (Production reports go to S3_BASE_URL; check it doesn't point at localstack first.)
-    profiles: ["local-s3"]
-    # image: localstack/localstack:latest
-    image: ghcr.io/quanted/wb-localstack:image-test
-    expose:
-      - "4566"
-    volumes: 
-      - ./init-s3-bucket.sh:/etc/localstack/init/ready.d/init-s3-bucket.sh
+  # localstack:
+  #   # Local S3 stand-in for development. Off unless started with:
+  #   #   docker compose --profile local-s3 up -d
+  #   # (Production reports go to S3_BASE_URL; check it doesn't point at localstack first.)
+  #   profiles: ["local-s3"]
+  #   # image: localstack/localstack:latest
+  #   image: ghcr.io/quanted/wb-localstack:image-test
+  #   expose:
+  #     - "4566"
+  #   volumes: 
+  #     - ./init-s3-bucket.sh:/etc/localstack/init/ready.d/init-s3-bucket.sh
