@@ -1,9 +1,22 @@
-FROM redis:7.2.4-alpine
+# Redis for cyan-waterbody (Celery broker and result backend) on Docker Hardened Images.
+#
+# Prereq (once per machine / CI runner): docker login dhi.io
+# Check the current tags with:  docker pull dhi.io/redis:<tag>   (e.g. 7.4-debian13, 8-debian13)
+#
+# DHI's runtime image already runs as a non-root user and has no shell, so the old custom
+# docker-entrypoint.sh (which used su-exec to drop root) isn't needed and can't run anyway.
 
-RUN apk add --upgrade apk-tools
-RUN apk upgrade --available
-COPY redis-docker-entrypoint.sh /usr/local/bin/
-RUN mv /usr/local/bin/redis-docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-RUN apk add --no-cache su-exec
-RUN rm /usr/local/bin/gosu
+ARG REDIS_TAG=7.4-debian13
+FROM dhi.io/redis:${REDIS_TAG}
+
+EXPOSE 6379
+
+# --protected-mode no: the official redis image is built with protected mode off. Without this,
+#   Redis (no password set) would refuse wb-flask and wb-celery, which connect from other
+#   containers. Safe here because docker-compose only `expose`s 6379 on the Docker network and
+#   doesn't publish it on the host.
+# --dir /tmp: snapshots go somewhere the non-root user can write. docker-compose gives wb-redis
+#   no volume, so snapshots never outlived a re-created container anyway.
+# --stop-writes-on-bgsave-error no: a failed snapshot must not make Redis refuse Celery's writes.
+ENTRYPOINT []
+CMD ["redis-server", "--protected-mode", "no", "--dir", "/tmp", "--stop-writes-on-bgsave-error", "no"]

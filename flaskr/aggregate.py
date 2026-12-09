@@ -258,7 +258,9 @@ def generate_conus_image(year: int, day: int, daily: bool, save_bounds: bool = T
     crs = None
     for r in mosaic:
         bounds = r.bounds
-        crs = r.crs.data["init"]
+        # rasterio 1.4+ no longer returns {"init": "epsg:XXXX"} from CRS.data; build the same
+        # "epsg:XXXX" string from the EPSG code (convert_coordinates passes it to Proj(init=...))
+        crs = f"epsg:{r.crs.to_epsg()}"
         data = r.read()[0]
     mosaic.close()
 

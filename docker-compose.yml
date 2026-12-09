@@ -50,7 +50,9 @@ services:
     # 0.5 CPU even while aggregation runs. Raise cpus to "3" on a 4-vCPU instance.
     cpu_shares: 256
     cpus: "1.5"
-    mem_limit: 2500m
+    # Generating the CONUS image after each aggregation peaks at about 4.6 GB (measured), so a
+    # 2500m limit killed the worker mid-way. 5500m covers that peak plus the worker itself.
+    mem_limit: 5500m
     # if the host runs out of memory, the kernel stops this container before the databases
     oom_score_adj: 500
     depends_on:

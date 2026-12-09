@@ -1,0 +1,30 @@
+# Top-level dependencies for the Docker image. requirements.txt is generated from this file (see its header).
+# Web / API
+flask
+flask-cors
+uwsgi
+# Background work
+celery
+redis
+apscheduler<4
+# Geospatial (GDAL's own Python bindings are built separately against the system libgdal)
+numpy
+pandas<3  # 3.x changes copy and string semantics; current image runs 2.3
+geopandas
+shapely
+pyproj
+rasterio
+fiona
+# Reports and images
+pillow
+matplotlib
+plotly
+kaleido
+xhtml2pdf
+jinja2
+# Other
+boto3
+requests
+tqdm
+pytz
+python-dateutil

@@ -6,3 +6,9 @@ static/raster_plots/
 static/temp/
 .env
 __pycache__/
+rows.json
+status_rows.json
+.git/
+**/.ipynb_checkpoints/
+**/*.pyc
+environment.yml

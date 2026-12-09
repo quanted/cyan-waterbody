@@ -219,7 +219,8 @@ def get_properties():
     else:
         return "Missing required waterbody objectid parameter 'OBJECTID'", 200
     fid = get_waterbody_fid(objectid=objectid)
-    data = get_waterbody_properties(objectid=objectid, fid=fid)
+    # fiona 1.9+ returns a Properties object rather than a dict; Flask can't serialize it
+    data = dict(get_waterbody_properties(objectid=objectid, fid=fid))
     data["ELEVATION"] = get_elevation(objectid=objectid, meters=True)
     del data["path"]
     bounds = get_waterbody_bounds(objectid)
@@ -247,8 +248,12 @@ def get_geometry():
     else:
         return "Missing required waterbody objectid parameter 'OBJECTID'", 200
     fid = get_waterbody_fid(objectid=objectid)
-    data = get_waterbody_by_fids(fid=fid)
-    results = {"objectid": objectid, "geojson": data}
+    features, crs = get_waterbody_by_fids(fid=fid)
+    # fiona 1.9+ returns Feature and CRS objects rather than dicts; convert them back to the
+    # [features, crs] JSON this endpoint returned before.
+    features = [f.__geo_interface__ if hasattr(f, "__geo_interface__") else f for f in features]
+    crs = crs.to_dict() if hasattr(crs, "to_dict") else crs
+    results = {"objectid": objectid, "geojson": [features, crs]}
     t1 = time.time()
     print(f"Waterbody Geometry Request complete, objectid: {objectid}, runtime: {round(t1-t0, 4)} sec")
     return results, 200
