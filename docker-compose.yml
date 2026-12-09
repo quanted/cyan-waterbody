@@ -1,4 +1,4 @@
-version: '2.4'
+version: '3.1'
 
 services:
 
@@ -7,16 +7,22 @@ services:
     container_name: wb-flask
     image: ${WB_API_IMAGE:-ghcr.io/quanted/wb-api:gdit-dev}
     ports:
+      # Server-only: published on 127.0.0.1 so it can't be reached from other machines and
+      # bypass nginx's rules. nginx reaches wb-flask over the shared Docker network.
       - "127.0.0.1:8085:8080"
     volumes:
       - /var/lib/docker/volumes/cyan_admin_media/_data/data:/mnts/images
+      # - ./cyan_rare/mounts/images:/mnts/images
+      # - ../EPA-Cyano/missing_images:/mnts/images
       - ./cyan_rare/mounts/database:/mnts/database
       - ./cyan_rare/mounts/geometry:/mnts/geometry
       - ./outputs:/src/outputs
       - ./static/outputs:/src/static/outputs
       - ./static/raster_plots:/src/static/raster_plots
       - ./static/temp:/src/static/temp
+      # uWSGI settings from this folder, so worker counts change without rebuilding the image
       - ./uwsgi.ini:/etc/uwsgi/uwsgi.ini:ro
+      # - .:/src
     environment:
       - IMAGE_DIR=/mnts/images
       - WATERBODY_DB=/mnts/database
@@ -29,6 +35,8 @@ services:
       - REDIS_PORT=6379
     env_file:
       - ./.env
+    # Serves user requests: full CPU priority. Memory ceiling so a runaway worker
+    # can't take the whole host (uWSGI respawns a killed worker).
     cpu_shares: 1024
     mem_limit: 2500m
 
@@ -37,23 +45,30 @@ services:
     container_name: wb-celery
     image: ${WB_API_IMAGE:-ghcr.io/quanted/wb-api:gdit-dev}
     command: celery -A celery_worker.celery worker -P threads --loglevel=INFO -c 2
+    # Aggregation and report generation run here. On a 2-vCPU host they get a quarter of the
+    # CPU priority of the user-facing containers and at most 1.5 CPUs, so requests keep
+    # 0.5 CPU even while aggregation runs. Raise cpus to "3" on a 4-vCPU instance.
     cpu_shares: 256
     cpus: "1.5"
     # Generating the CONUS image after each aggregation peaks at about 4.6 GB (measured), so a
     # 2500m limit killed the worker mid-way. 5500m covers that peak plus the worker itself.
     mem_limit: 5500m
+    # if the host runs out of memory, the kernel stops this container before the databases
     oom_score_adj: 500
     depends_on:
       - wb-redis
       - wb-flask
     volumes:
       - /var/lib/docker/volumes/cyan_admin_media/_data/data:/mnts/images
+      # - ./cyan_rare/mounts/images:/mnts/images
+      # - ../EPA-Cyano/missing_images:/mnts/images
       - ./cyan_rare/mounts/database:/mnts/database
       - ./cyan_rare/mounts/geometry:/mnts/geometry
       - ./outputs:/src/outputs
       - ./static/outputs:/src/static/outputs
       - ./static/raster_plots:/src/static/raster_plots
       - ./static/temp:/src/static/temp
+      # - .:/src
     environment:
       - IMAGE_DIR=/mnts/images
       - WATERBODY_DB=/mnts/database
@@ -64,6 +79,7 @@ services:
       - TRIBE_DBF=/mnts/geometry
       - REDIS_HOSTNAME=wb-redis
       - REDIS_PORT=6379
+      # - WB_FLASK_URL=http://wb-flask:8080
       - NASA_IMAGE_PATH=/mnts/images
       - ADMIN_TOOL_URL=${ADMIN_TOOL_URL}
     env_file:
@@ -76,3 +92,15 @@ services:
     expose:
       - "6379"
     mem_limit: 256m
+
+  localstack:
+    # Local S3 stand-in for development. Off unless started with:
+    #   docker compose --profile local-s3 up -d
+    # (Production reports go to S3_BASE_URL; check it doesn't point at localstack first.)
+    profiles: ["local-s3"]
+    # image: localstack/localstack:latest
+    image: ghcr.io/quanted/wb-localstack:image-test
+    expose:
+      - "4566"
+    volumes: 
+      - ./init-s3-bucket.sh:/etc/localstack/init/ready.d/init-s3-bucket.sh

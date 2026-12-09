@@ -16,6 +16,7 @@ from flaskr.metrics import calculate_metrics
 from flaskr.report_tools import upload_report
 import rasterio.plot
 import plotly.graph_objects as go
+import plotly.io as pio
 import plotly.express as px
 from plotly.subplots import make_subplots
 import numpy as np
@@ -37,6 +38,13 @@ import logging
 from tqdm import tqdm
 
 OUTPUT_DIR = os.path.join(Path(os.path.abspath(__file__)).parent.parent, "outputs")
+
+# Chart images are made by kaleido (headless Chrome), which loads MathJax from cdnjs for every
+# chart unless told otherwise. The report charts use no LaTeX, and on a server that can't reach
+# the internet each chart waited about 60 s for that request to time out. An empty local file
+# stands in for MathJax, so chart export makes no network requests at all.
+pio.defaults.mathjax = str(Path(__file__).resolve().parent / "no-mathjax.js")
+
 STATIC_ROOT = os.path.join(Path(os.path.abspath(__file__)).parent.parent, "static")
 DISCLAIMER_PATH = os.path.join(Path(os.path.abspath(__file__)).parent.parent, "templates", "disclaimer.txt")
 REFERENCES_PATH = os.path.join(Path(os.path.abspath(__file__)).parent.parent, "templates", "references.txt")
@@ -257,16 +265,16 @@ def generate_report(
     html += get_references(j_env=j_env)
     html += get_closing(j_env=j_env)
     report_path = OUTPUT_DIR
-    if os.path.exists(report_path):
-        if group_type == "State":
-            report_path = os.path.join(report_path, f"cyano-report_{states[0]}_{year}-{report_date.month}.pdf")
-        elif group_type == "Alpine Lakes":
-            report_path = os.path.join(report_path,
-                                       f"cyano-report_AlpineLakes_{report_date.year}-{report_date.month}.pdf")
-        else:
-            report_path = os.path.join(report_path, f"cyano-report_{report_id}.pdf")
+    # Create the folder if needed, then always add the file name (it used to be skipped when the
+    # folder had to be created, and the PDF write then failed on the folder itself)
+    os.makedirs(report_path, exist_ok=True)
+    if group_type == "State":
+        report_path = os.path.join(report_path, f"cyano-report_{states[0]}_{year}-{report_date.month}.pdf")
+    elif group_type == "Alpine Lakes":
+        report_path = os.path.join(report_path,
+                                   f"cyano-report_AlpineLakes_{report_date.year}-{report_date.month}.pdf")
     else:
-        os.makedirs(report_path)
+        report_path = os.path.join(report_path, f"cyano-report_{report_id}.pdf")
 
     # if group_type == "State":
     #     report_path = os.path.join(report_path, f"cyanwb_{states[0]}_{year}-{day}.pdf")
